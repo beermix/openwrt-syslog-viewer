@@ -119,8 +119,19 @@ RE_COMP = re.compile(r'^([a-zA-Z0-9_\-\.]+)(?:\[\d+\])?:\s*')
 RE_KERNEL_UPTIME = re.compile(r'^\[\s*\d+\.\d+\]\s*')
 RE_KMSG_USERPROC = re.compile(r'^(tachyon(?:-[a-zA-Z0-9_\-]+)?|procd|kmodloader|mount_root|urandom-seed|urngd):\s*', re.IGNORECASE)
 RE_INNER_DATE = re.compile(r'^\d{4}[-/]\d{2}[-/]\d{2}[\sT]\d{2}:\d{2}:\d{2}(?:\.\d+)?Z?\s*')
-RE_APP_LVL = re.compile(r'^(?:\[(emerg|alert|crit|fatal|panic|err|error|warn|warning|notice|info|debug|dbug|trace)\]|(emerg|alert|crit|fatal|panic|err|error|warn|warning|notice|info|debug|dbug|trace)(?:\[\d+\]|\s*:|\s+))\s*', re.IGNORECASE)
-RE_SUBMODULE_APP_LVL = re.compile(r'^\[([a-zA-Z0-9_\-]+)\]\s+\[(emerg|alert|crit|fatal|panic|err|error|warn|warning|notice|info|debug|dbug|trace)\]\s*', re.IGNORECASE)
+RE_APP_LVL = re.compile(
+    r'^\s*(?:\x1B\[[\d;]*m)?(?:'
+    r'\[(emerg|alert|crit|fatal|panic|err|error|warn|warning|notice|info|debug|dbug|trace)\]'
+    r'|'
+    r'(emerg|alert|crit|fatal|panic|err|error|warn|warning|notice|info|debug|dbug|trace)'
+    r'(?:\x1B\[[\d;]*m)?(?:\[\d+\]|\s*:|\s+)'
+    r')(?:\x1B\[[\d;]*m)?\s*',
+    re.IGNORECASE
+)
+RE_SUBMODULE_APP_LVL = re.compile(
+    r'^\s*(?:\x1B\[[\d;]*m)?\[([a-zA-Z0-9_\-]+)\]\s+(?:\x1B\[[\d;]*m)?\[(emerg|alert|crit|fatal|panic|err|error|warn|warning|notice|info|debug|dbug|trace)\](?:\x1B\[[\d;]*m)?\s*',
+    re.IGNORECASE
+)
 
 RE_ANSI = re.compile(r'\x1B\[([\d;]*)m')
 
@@ -448,26 +459,76 @@ class LogLineDelegate(QStyledItemDelegate):
 
 
 # --- ANSI PARSER ---
-def ansi_to_html(text):
+def xterm_256_to_hex(code: int) -> str:
+    if code < 0 or code > 255:
+        return "#d8d8d8"
+    if code < 16:
+        std_map = [
+            '#000000', '#ff8b94', '#a8e6cf', '#ffd3b6', '#6fb1fc', '#d8b4e2', '#a2dfe3', '#d8d8d8',
+            '#767676', '#ffaaa5', '#c1f0dc', '#ffead2', '#8ec5fc', '#e0c3fc', '#befcff', '#ffffff'
+        ]
+        return std_map[code]
+    elif code < 232:
+        c = code - 16
+        r = (c // 36) * 51
+        g = ((c % 36) // 6) * 51
+        b = (c % 6) * 51
+        return f"#{r:02x}{g:02x}{b:02x}"
+    else:
+        gray = 8 + (code - 232) * 10
+        return f"#{gray:02x}{gray:02x}{gray:02x}"
+
+def ansi_to_html(text: str) -> str:
     colors = {
         '30': '#a0a0a0', '31': '#ff8b94', '32': '#a8e6cf', '33': '#ffd3b6', '34': '#6fb1fc', 
         '35': '#d8b4e2', '36': '#a2dfe3', '37': '#d8d8d8', 
         '90': '#bbbbbb', '91': '#ffaaa5', '92': '#c1f0dc', '93': '#ffead2', 
         '94': '#8ec5fc', '95': '#e0c3fc', '96': '#befcff', '97': '#f0f0f0',
     }
+    open_spans = 0
     def replace_match(match):
+        nonlocal open_spans
         code = match.group(1)
-        if code == '0' or code == '': return '</span>'
+        if code in ('0', '', '00'):
+            if open_spans > 0:
+                res = '</span>' * open_spans
+                open_spans = 0
+                return res
+            return ''
         parts = code.split(';')
         color_hex = None
-        for part in parts:
-            if part in colors: color_hex = colors[part]
-        if color_hex: return f'<span style="color:{color_hex}">'
+        i = 0
+        while i < len(parts):
+            p = parts[i]
+            if p in colors:
+                color_hex = colors[p]
+                i += 1
+            elif p == '38' and i + 2 < len(parts) and parts[i+1] == '5':
+                try:
+                    c_idx = int(parts[i+2])
+                    color_hex = xterm_256_to_hex(c_idx)
+                except ValueError:
+                    pass
+                i += 3
+            else:
+                i += 1
+        if color_hex:
+            open_spans += 1
+            return f'<span style="color:{color_hex}">'
         return ''
 
     html_text = RE_ANSI.sub(replace_match, text)
+    if open_spans > 0:
+        html_text += '</span>' * open_spans
     html_text = html_text.replace('\n', '<br>')
     return html_text
+
+def format_log_message(raw_msg: str, highlight: bool = True) -> str:
+    escaped_text = html.escape(raw_msg, quote=False)
+    if highlight:
+        for pattern, color in HIGHLIGHT_REGEXES:
+            escaped_text = pattern.sub(rf'<span style="color:{color}; font-weight:bold;">\1</span>', escaped_text)
+    return ansi_to_html(escaped_text)
 
 
 # --- ICON ---
@@ -639,6 +700,7 @@ class LogParserThread(QThread):
         super().__init__(parent)
         self.raw_queue = raw_queue
         self.gui_queue = gui_queue
+        self.highlight_enabled = True
 
     def run(self):
         while not self.isInterruptionRequested():
@@ -710,6 +772,9 @@ class LogParserThread(QThread):
                 msg_body = msg_clean
             elif "kernel" in msg_body.lower():
                 component = "kernel"
+            elif "config snapshot" in msg_clean.lower():
+                component = "tachyon"
+                msg_body = msg_clean
             else:
                 component = "sys"
                 msg_body = msg_clean
@@ -723,7 +788,8 @@ class LogParserThread(QThread):
                 msg_body = msg_body[kmsg_match.end():]
 
         # 6. Очистка дублирующихся внутренних таймстемпов приложений (AdGuardHome, torrserver, rss-bot)
-        msg_body = RE_INNER_DATE.sub('', msg_body)
+        msg_body = msg_body.lstrip()
+        msg_body = RE_INNER_DATE.sub('', msg_body).lstrip()
 
         # Очистка дублирующегося имени процесса в начале сообщения вида [component] (например [rss-bot])
         comp_bracket_prefix = f"[{component.lower()}]"
@@ -755,8 +821,10 @@ class LogParserThread(QThread):
 
         # b) torrserver / sing-box / qbittorrent-nox / arti: Go / Rust / C++ пишут логи в stderr, procd помечает как daemon.err
         if component.lower() in ("torrserver", "sing-box", "qbittorrent-nox", "arti") and level == "ERR":
-            if not re.search(r'\b(error|failed|failure|panic|fatal)\b', raw_message_text, re.IGNORECASE):
-                level = "INFO"
+            clean_no_ansi = RE_ANSI.sub('', raw_message_text)
+            if not re.search(r'\b(error|failed|failure|panic|fatal)\b', clean_no_ansi, re.IGNORECASE):
+                if not (app_lvl_match and app_sev in ('err', 'error', 'fatal', 'panic', 'crit')):
+                    level = "INFO"
 
         # c) Сетевые события падения линка -> предупреждение (WARN)
         if level in ("NOTE", "INFO") and re.search(r'\blink is down\b', raw_message_text, re.IGNORECASE):
@@ -766,11 +834,7 @@ class LogParserThread(QThread):
         if level in ("NOTE", "INFO") and re.search(r'\b(connection refused|ошибка подключения)\b', raw_message_text, re.IGNORECASE):
             level = "WARN"
 
-        escaped_text = html.escape(raw_message_text, quote=False)
-        for pattern, color in HIGHLIGHT_REGEXES:
-            escaped_text = pattern.sub(rf'<span style="color:{color}; font-weight:bold;">\1</span>', escaped_text)
-            
-        html_message = ansi_to_html(escaped_text)
+        html_message = format_log_message(raw_message_text, highlight=self.highlight_enabled)
         self.gui_queue.put((timestamp, level, component, html_message, raw_message_text))
 
 
@@ -829,6 +893,12 @@ class CompactLogViewer(QMainWindow):
         self.btn_autoscroll.setCheckable(True)
         self.btn_autoscroll.setChecked(True)
         self.btn_autoscroll.clicked.connect(self.save_config)
+
+        self.btn_highlight = QPushButton("Highlight: ON")
+        self.btn_highlight.setObjectName("HighlightBtn")
+        self.btn_highlight.setCheckable(True)
+        self.btn_highlight.setChecked(True)
+        self.btn_highlight.clicked.connect(self.on_highlight_toggled)
         
         self.chk_start_min = QCheckBox("Start in Tray")
         self.chk_start_min.stateChanged.connect(self.save_config)
@@ -849,6 +919,7 @@ class CompactLogViewer(QMainWindow):
         toolbar.addWidget(self.btn_export)
         toolbar.addWidget(self.btn_clear)
         toolbar.addWidget(self.btn_autoscroll)
+        toolbar.addWidget(self.btn_highlight)
         toolbar.addWidget(self.chk_start_min)
         toolbar.addWidget(self.chk_autostart)
         toolbar.addWidget(self.btn_exit)
@@ -1249,6 +1320,38 @@ class CompactLogViewer(QMainWindow):
         self.btn_quick_filter.setVisible(False)
         self.apply_filters()
 
+    def on_highlight_toggled(self):
+        enabled = self.btn_highlight.isChecked()
+        self.btn_highlight.setText("Highlight: ON" if enabled else "Highlight: OFF")
+        if hasattr(self, 'parser_thread') and self.parser_thread:
+            self.parser_thread.highlight_enabled = enabled
+
+        self.table.setUpdatesEnabled(False)
+        self.table.blockSignals(True)
+        col3_width = max(self.table.columnWidth(3), 200)
+        approx_char_width = 8
+        max_single_line_chars = int(col3_width / approx_char_width)
+
+        self._log_delegate._get_doc_height.cache_clear()
+
+        for row in range(self.table.rowCount()):
+            item = self.table.item(row, 3)
+            if item:
+                raw_msg = item.data(Qt.ItemDataRole.UserRole)
+                if raw_msg is not None:
+                    new_html = format_log_message(raw_msg, highlight=enabled)
+                    item.setText(new_html)
+                    if len(raw_msg) < max_single_line_chars:
+                        h = 26
+                    else:
+                        h = max(26, self._log_delegate._get_doc_height(new_html, col3_width))
+                    self.table.setRowHeight(row, h)
+
+        self.table.blockSignals(False)
+        self.table.setUpdatesEnabled(True)
+        self.table.viewport().update()
+        self.save_config()
+
     def load_config(self):
         if os.path.exists(CONFIG_FILE):
             try:
@@ -1261,6 +1364,10 @@ class CompactLogViewer(QMainWindow):
                     self.chk_not_msg.setChecked(data.get("not_msg", False))
                     self.inp_alert.setText(data.get("alert_keywords", ""))
                     self.btn_autoscroll.setChecked(data.get("autoscroll", True))
+                    self.btn_highlight.setChecked(data.get("highlight_words", True))
+                    self.btn_highlight.setText("Highlight: ON" if self.btn_highlight.isChecked() else "Highlight: OFF")
+                    if hasattr(self, 'parser_thread') and self.parser_thread:
+                        self.parser_thread.highlight_enabled = self.btn_highlight.isChecked()
                     self.chk_start_min.setChecked(data.get("start_minimized", False))
                     self.start_minimized_flag = data.get("start_minimized", False)
                     
@@ -1281,6 +1388,7 @@ class CompactLogViewer(QMainWindow):
             "proc": self.inp_proc.text(), "not_proc": self.chk_not_proc.isChecked(),
             "msg": self.inp_msg.text(), "not_msg": self.chk_not_msg.isChecked(),
             "alert_keywords": self.inp_alert.text(), "autoscroll": self.btn_autoscroll.isChecked(),
+            "highlight_words": self.btn_highlight.isChecked(),
             "start_minimized": self.chk_start_min.isChecked(),
             "geometry": self.saveGeometry().toBase64().data().decode('utf-8')
         }
@@ -1290,7 +1398,7 @@ class CompactLogViewer(QMainWindow):
 
     def block_signals_all(self, block):
         for w in [self.inp_proc, self.chk_not_proc, self.inp_msg, self.chk_not_msg, 
-                  self.inp_alert, self.btn_autoscroll, self.chk_start_min,
+                  self.inp_alert, self.btn_autoscroll, self.btn_highlight, self.chk_start_min,
                   self.chk_autostart]: 
             w.blockSignals(block)
 
@@ -1340,6 +1448,9 @@ class CompactLogViewer(QMainWindow):
 
             QPushButton#ToggleFilters {{ background-color: #333333; color: #999; border-color: #454545; }}
             QPushButton#ToggleFilters:checked {{ background-color: #1e3a24; border-color: #4ec9b0; color: #4ec9b0; }}
+
+            QPushButton#HighlightBtn {{ background-color: #333333; color: #999; border-color: #454545; }}
+            QPushButton#HighlightBtn:checked {{ background-color: #1a3857; border-color: #007acc; color: #6fb6ff; }}
             
             QPushButton#QuickFilterBtn {{ background-color: #1a3857; color: #6fb6ff; border: 1px solid #007acc; border-radius: 10px; padding: 2px 8px; font-weight: bold; }}
             QPushButton#QuickFilterBtn:hover {{ background-color: #007acc; color: white; }}

@@ -31,13 +31,14 @@
 ### ✨ Возможности
 - **UDP Syslog (порт 514):** фоновый приём и парсинг форматов RFC 3164 / ISO 8601; устойчивость к автозагрузке Windows (ожидание инициализации сети и шлюза), поддержка составных датаграмм, непрерывное прослушивание 0.0.0.0 и надёжная активация окна из трея по IPC (Single Instance).
 - **Цветовые бейджи:** `EMERG`, `ALERT`, `CRIT`, `ERR`, `WARN`, `NOTE`, `INFO`, `DBUG`.
-- **Подсветка синтаксиса и процессов:** подсветка ключевых слов (`error`, `failed`, `timeout`...), ANSI-цветов и индивидуальный детерминированный цвет для каждого процесса (`Proc`), сохраняющийся после перезапуска.
+- **Подсветка синтаксиса и процессов:** опциональная подсветка ключевых слов (`error`, `failed`, `timeout`, `connected`...) через кнопку в панели инструментов (`Highlight: ON/OFF`), поддержка ANSI 256-цветов (`38;5;N`) и индивидуальный детерминированный цвет для каждого процесса (`Proc`), сохраняющийся после перезапуска.
 - **Умный парсинг OpenWrt:**
   - Точный парсинг RFC 3164 (корректный порядок hostname и facility/severity, предотвращение ложного сваливания процессов в `sys`).
   - Автоматическое распознавание штатных запусков `crond` как `INFO` (вместо ложных `ERR`).
   - Фильтрация ложных `ERR` у сервисов на Go, Rust и C++ (`torrserver`, `sing-box`, `qbittorrent-nox`, `arti`).
-  - Полная поддержка `arti` (Rust Tor): очистка внутренних ISO-таймстемпов, извлечение уровней (`DEBUG`, `INFO`, `WARN`), фирменный цвет.
-  - Поддержка сервиса `tachyon`: очистка префиксов ядра kmsg, извлечение подмодулей и уровней логирования, выделение цветом.
+  - Полная поддержка `sing-box`: очистка ANSI-префиксов уровней (например, `ERROR[0009]`) и поддержка 256-цветов для тегов соединений.
+  - Полная поддержка `arti` (Rust Tor): очистка пробелов, внутренних ISO-таймстемпов, извлечение уровней (`DEBUG`, `INFO`, `WARN`), фирменный цвет.
+  - Поддержка сервиса `tachyon`: перенаправление снапшотов и префиксов ядра kmsg, извлечение подмодулей и уровней логирования, выделение цветом.
   - Очистка дублирующихся внутренних дат приложений (AdGuardHome, Go, Rust).
   - Повышение приоритета обрывов линка (`link is down`) до `WARN`.
 - **Фильтрация:** по процессам (`Proc`) и тексту (`Msg`), поддержка исключений `!`, быстрый фильтр по клику на процесс в таблице.
@@ -87,13 +88,14 @@
 ### ✨ Features
 - **UDP Syslog (port 514):** low-overhead ingestion of RFC 3164 / ISO 8601 streams; resilient to early Windows boot (waits for network & gateway route), batch datagram support, continuous 0.0.0.0 listening without socket drops, and reliable single-instance tray restore via IPC.
 - **Level Badges:** `EMERG`, `ALERT`, `CRIT`, `ERR`, `WARN`, `NOTE`, `INFO`, `DBUG`.
-- **Keyword & Process Highlighting:** highlights error/warning keywords, ANSI escape codes, and deterministic per-process color coding (`Proc`) that stays consistent across restarts.
+- **Keyword & Process Highlighting:** optional keyword highlighting (`error`, `failed`, `timeout`, `connected`...) via a toolbar toggle button (`Highlight: ON/OFF`), full xterm 256-color ANSI support (`38;5;N`), and deterministic per-process color coding (`Proc`) that stays consistent across restarts.
 - **OpenWrt-Specific Heuristics:**
   - Strict RFC 3164 parsing (proper hostname vs facility.severity ordering, preventing false `sys` process fallbacks).
   - Reclassifies routine `crond` command executions to `INFO` (eliminating false `ERR`).
   - Cleans up false `ERR` from Go, Rust, and C++ services (`torrserver`, `sing-box`, `qbittorrent-nox`, `arti`).
-  - Full support for `arti` (Rust Tor): ISO timestamp removal, level extraction (`DEBUG`, `INFO`, `WARN`), custom process color.
-  - Full support for `tachyon`: kernel kmsg redirect, submodule/level extraction, dedicated highlight color.
+  - Full support for `sing-box`: ANSI level prefix cleanup (e.g. `ERROR[0009]`) and 256-color support for connection tags.
+  - Full support for `arti` (Rust Tor): leading space cleanup, ISO timestamp removal, level extraction (`DEBUG`, `INFO`, `WARN`), custom process color.
+  - Full support for `tachyon`: config snapshot & kernel kmsg redirect, submodule/level extraction, dedicated highlight color.
   - Strips redundant inner timestamps (AdGuardHome, Go, Rust loggers).
   - Elevates network disconnects (`link is down`) to `WARN`.
 - **Filtering:** include/exclude by process (`Proc`) and message body (`Msg`), one-click process filter on table click.
