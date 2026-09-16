@@ -1,11 +1,11 @@
 {
-  "proc": "dnsmasq-dhcp, netifd, dropbear",
+  "proc": "dnsmasq-dhcp, netifd, dropbear, torrserver",
   "not_proc": true,
   "msg": "experimental.cache_file, accepted login on",
   "not_msg": true,
-  "alert_keywords": "SIGHUP",
+  "alert_keywords": "",
   "autoscroll": true,
   "highlight_words": false,
   "start_minimized": true,
-  "geometry": "AdnQywADAAAAAAGPAAAA6gAABdUAAAQwAAABjwAAAQkAAAXVAAAEMAAAAAAAAAAAB4AAAAGPAAABCQAABdUAAAQw"
+  "geometry": "AdnQywADAAAAAAF9AAAAxgAABisAAAQcAAABfQAAAOUAAAYrAAAEHAAAAAAAAAAAB4AAAAF9AAAA5QAABisAAAQc"
 }
