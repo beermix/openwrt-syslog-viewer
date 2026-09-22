@@ -432,6 +432,7 @@ RE_COMP = re.compile(r'^([a-zA-Z0-9_\-\.]+)(?:\[\d+\])?:\s*')
 RE_KERNEL_UPTIME = re.compile(r'^\[\s*\d+\.\d+\]\s*')
 RE_KMSG_USERPROC = re.compile(r'^(tachyon(?:-[a-zA-Z0-9_\-]+)?|procd|kmodloader|mount_root|urandom-seed|urngd):\s*', re.IGNORECASE)
 RE_INNER_DATE = re.compile(r'^\d{4}[-/]\d{2}[-/]\d{2}[\sT]\d{2}:\d{2}:\d{2}(?:\.\d+)?Z?\s*')
+RE_SINGBOX_CONN = re.compile(r'^\s*\[(?:\x1B?\[[\d;]*m)?\s*\d+\s*(?:\x1B?\[[\d;]*m)?(?:\s+[^\]]+)?\]\s*')
 RE_APP_LVL = re.compile(
     r'^\s*(?:\x1B\[[\d;]*m)?(?:'
     r'\[(emerg|alert|crit|fatal|panic|err|error|warn|warning|notice|info|debug|dbug|trace)\]'
@@ -555,6 +556,10 @@ def parse_syslog_line(raw_msg: str, highlight_enabled: bool = True, custom_time:
             level = LVL_MAP_STR.get(app_sev, level)
             msg_body = msg_body[app_lvl_match.end():]
 
+    # 8.1 Component-specific message cleaning
+    if component.lower() == "sing-box":
+        msg_body = RE_SINGBOX_CONN.sub('', msg_body)
+
     raw_message_text = msg_body.strip()
 
     # 9. OpenWrt-specific heuristics:
@@ -626,7 +631,7 @@ KNOWN_PROC_COLORS = {
     "firewall": "#e06c75",
     "procd": "#569cd6",
     "torrserver": "#e5c07b",
-    "sing-box": "#c678dd",
+    "sing-box": "#f78166",
     "tor": "#79b8ff",
     "adguardhome": "#f3e18a",
     "sqm": "#2ee09a",
@@ -1373,7 +1378,7 @@ class CompactLogViewer(QMainWindow):
         self._resize_timer = QTimer(self)
         self._resize_timer.setSingleShot(True)
         self._resize_timer.setInterval(150)
-        self._resize_timer.timeout.connect(self.update_rows_height)
+        self._resize_timer.timeout.connect(self._on_column_resized)
         self.table.horizontalHeader().sectionResized.connect(self._resize_timer.start)
 
         self._autofit_timer = QTimer(self)
@@ -1515,6 +1520,10 @@ class CompactLogViewer(QMainWindow):
         self.apply_dark_titlebar()
         self.auto_fit_columns()
 
+    def resizeEvent(self, event):
+        super().resizeEvent(event)
+        self._resize_timer.start()
+
     def auto_fit_columns(self):
         if self.proxy_model.rowCount() == 0:
             return
@@ -1560,14 +1569,30 @@ class CompactLogViewer(QMainWindow):
                     return True, f"ALERT: {k.upper()} detected"
         return False, ""
 
+    def _on_column_resized(self):
+        self._log_delegate.clear_cache()
+        self.update_rows_height()
+
     def update_rows_height(self):
         col3_width = max(self.table.columnWidth(3), 200)
         approx_char_width = 8
         max_single_line_chars = int(col3_width / approx_char_width)
 
-        self.table.setUpdatesEnabled(False)
+        viewport = self.table.viewport()
+        first_visible = self.table.rowAt(0)
+        last_visible = self.table.rowAt(viewport.height())
         total_rows = self.proxy_model.rowCount()
-        for r in range(total_rows):
+
+        if first_visible < 0:
+            first_visible = 0
+        if last_visible < 0 or last_visible >= total_rows:
+            last_visible = total_rows - 1
+
+        if total_rows == 0:
+            return
+
+        self.table.setUpdatesEnabled(False)
+        for r in range(first_visible, last_visible + 1):
             source_idx = self.proxy_model.mapToSource(self.proxy_model.index(r, 3))
             rec = self.table_model.get_record(source_idx.row())
             if rec:
